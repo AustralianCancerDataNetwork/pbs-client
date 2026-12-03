@@ -8,6 +8,10 @@ uv run pytest -q
 uv run ruff check .
 ```
 
+Set `PBS_TEST_POSTGRES_URL` to a test PostgreSQL database URL when running
+`pytest` to include the refresh tests. Use a role that can set
+`session_replication_role` and install the driver specified by the URL.
+
 ## Opening a pull request
 
 1. Apply **exactly one** label before merging:
