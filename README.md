@@ -4,6 +4,8 @@
 
 ## Quick start
 
+PBS Client requires orm-loader 3 and can share an environment with omop-alchemy 3.
+
 ```shell
 uv sync --extra dev
 uv run omop-config configure pbs_client

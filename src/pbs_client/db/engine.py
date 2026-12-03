@@ -3,10 +3,9 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 
 from orm_loader.backends.resolve import resolve_backend
-from orm_loader.helpers.bulk import engine_with_replica_role
 from sqlalchemy import Engine, event
 from sqlalchemy.orm import sessionmaker
 
@@ -36,6 +35,31 @@ def _enable_sqlite_foreign_keys(dbapi_connection, _connection_record) -> None:
 
 
 @contextmanager
+def _postgres_replica_role_for_refresh(engine: Engine) -> Iterator[None]:
+    """Apply the replica role to each physical connection used by a refresh."""
+
+    def set_replica_role(dbapi_connection, _connection_record) -> None:
+        # Commit and rollback between pages must leave the session role in effect.
+        autocommit = dbapi_connection.autocommit
+        dbapi_connection.autocommit = True
+        try:
+            with closing(dbapi_connection.cursor()) as cursor:
+                cursor.execute("SET session_replication_role = 'replica'")
+        finally:
+            dbapi_connection.autocommit = autocommit
+
+    # Close connections opened before the refresh so all new ones use the hook.
+    engine.dispose()
+    event.listen(engine, "connect", set_replica_role)
+    try:
+        yield
+    finally:
+        event.remove(engine, "connect", set_replica_role)
+        # Closing the refresh pool discards all of its session-level settings.
+        engine.dispose()
+
+
+@contextmanager
 def fk_checks_disabled_for_refresh(engine: Engine) -> Iterator[None]:
     """Disable foreign-key checks across all page sessions in one refresh.
 
@@ -48,12 +72,8 @@ def fk_checks_disabled_for_refresh(engine: Engine) -> Iterator[None]:
 
     backend = resolve_backend(engine)
     if backend.name == "postgres":
-        engine.dispose()
-        try:
-            with engine_with_replica_role(engine):
-                yield
-        finally:
-            engine.dispose()
+        with _postgres_replica_role_for_refresh(engine):
+            yield
         return
 
     if backend.name != "sqlite":
